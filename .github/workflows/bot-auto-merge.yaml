@@ -1,0 +1,46 @@
+name: Bot auto-merge
+
+# Approves Renovate and Dependabot PRs so they satisfy the one-approval rule on
+# main, and enables native auto-merge for Dependabot (Renovate enables it
+# itself via `platformAutomerge` in renovate.json). GitHub merges the PR only
+# once every required status check is green.
+#
+# Requires the repo Actions setting "Allow GitHub Actions to create and approve
+# pull requests" to be enabled, and MY_RELEASE_PLEASE_TOKEN to be available as
+# a Dependabot secret.
+
+on:
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  approve-and-auto-merge:
+    # Only when the bot opened the PR AND triggered this event: a push by anyone
+    # else to a bot branch must not be auto-approved.
+    if: >-
+      contains(fromJSON('["renovate[bot]", "dependabot[bot]"]'), github.event.pull_request.user.login)
+      && github.actor == github.event.pull_request.user.login
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Approve
+        run: gh pr review --approve "$PR_URL"
+        env:
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # Merges enabled with GITHUB_TOKEN do not trigger push workflows on main
+      # (release-please, tests), so auto-merge is enabled with a PAT instead.
+      # Dependabot-triggered runs only see Dependabot secrets: the token must
+      # also be stored under Settings > Secrets and variables > Dependabot.
+      - name: Enable auto-merge (Dependabot)
+        if: github.event.pull_request.user.login == 'dependabot[bot]'
+        run: gh pr merge --auto --squash "$PR_URL"
+        env:
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          GH_TOKEN: ${{ secrets.MY_RELEASE_PLEASE_TOKEN }}
