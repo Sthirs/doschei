@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.12.1](https://github.com/Sthirs/doschei/compare/v1.12.0...v1.12.1) (2026-12-06)
+
+
+### Bug Fixes
+
+* **deps:** update minor and patch updates ([#200](https://github.com/Sthirs/doschei/issues/200)) ([630a1fd](https://github.com/Sthirs/doschei/commit/630a1fd6e2c6215d4b4816f7d4b97ec5f2ef28e1))
+* **e2e:** stop push-notification tests deleting their own notification ([#204](https://github.com/Sthirs/doschei/issues/204)) ([b30e14a](https://github.com/Sthirs/doschei/commit/b30e14af962846c9e35a5024d800c86a06f9bb06))
+
 ## [1.12.0](https://github.com/Sthirs/doschei/compare/v1.11.4...v1.12.0) (2026-11-27)
 
 
