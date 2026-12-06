@@ -1,6 +1,9 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": ["github>neteye-platform/repo-commons", ":semanticCommits", ":dependencyDashboard", "schedule:weekly"],
+  "automerge": true,
+  "automergeType": "pr",
+  "platformAutomerge": true,
   "minimumReleaseAge": "7 days",
   "minimumReleaseAgePackageManagerSync": true,
   "packageRules": [
