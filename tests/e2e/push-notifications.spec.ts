@@ -141,6 +141,15 @@ const test = base.extend<{ pushPage: Page; deliverPush: (payload: PushPayload) =
         registrationId: registrationId as string,
         data: JSON.stringify(payload),
       });
+      // Give Chrome a moment to finish displaying the notification before
+      // anything calls getNotifications(). That call reconciles the
+      // notification database against what the platform reports as on
+      // screen. A notification that is stored but not yet shown is dropped
+      // for good, so polling right after delivery would intermittently
+      // delete the notification we are waiting for. Measured locally: 20
+      // immediate reads lost it 6 times in 60 runs. After a 250 ms wait it
+      // was lost 0 times in 80 runs. 1 s leaves room for slower CI runners.
+      await pushPage.waitForTimeout(1_000);
     });
   },
 });
