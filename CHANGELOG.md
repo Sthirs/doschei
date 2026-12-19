@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.12.2](https://github.com/Sthirs/doschei/compare/v1.12.1...v1.12.2) (2026-12-19)
+
+
+### Bug Fixes
+
+* **deps:** update minor and patch updates ([#210](https://github.com/Sthirs/doschei/issues/210)) ([45e2089](https://github.com/Sthirs/doschei/commit/45e20898c8b6209c7465c51269c0c7d09941db14))
+
 ## [1.12.1](https://github.com/Sthirs/doschei/compare/v1.12.0...v1.12.1) (2026-12-06)
 
 
