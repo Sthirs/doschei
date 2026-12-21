@@ -12,7 +12,7 @@ RUN npm ci --workspace @doschei/frontend --ignore-scripts
 COPY apps ./apps
 RUN npm run build --workspace @doschei/frontend
 
-FROM nginx:1.31.10-alpine@sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae
+FROM nginx:1.31.11-alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8
 COPY apps/frontend/nginx.main.conf /etc/nginx/nginx.conf
 COPY apps/frontend/nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /app/apps/frontend/dist /usr/share/nginx/html

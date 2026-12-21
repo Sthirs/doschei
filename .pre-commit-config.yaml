@@ -60,7 +60,7 @@ repos:
       - id: ruff-format
 
   - repo: https://github.com/astral-sh/uv-pre-commit
-    rev: e32018497cb0b7ec9adbd7af761607d0d29ed4c0 # frozen: 0.13.14
+    rev: 2eebb15a678f00f4bbce9fd2eea72aa5213b3dbd # frozen: 0.13.15
     hooks:
       - id: uv-lock
 
@@ -81,7 +81,7 @@ repos:
         exclude: CHANGELOG\.md$
 
   - repo: https://github.com/renovatebot/pre-commit-hooks
-    rev: 3f6170fd9feb803fce49aa32e229ad922c5b6d0c # frozen: 45.30.2
+    rev: 355c351a340960432b3e71654ab2fe44911c5477 # frozen: 45.32.5
     hooks:
       - id: renovate-config-validator
         args: [--strict]
