@@ -52,7 +52,15 @@ spec:
         - name: backend-tmp
           emptyDir: {}
       containers:
+        # Accepted (LOW): no default CPU/memory requests or limits, sized per deployment via
+        # backend.resources; UID 1001 matches the image's non-root user.
         #trivy:ignore:KSV-0125
+        #trivy:ignore:KSV-0011
+        #trivy:ignore:KSV-0015
+        #trivy:ignore:KSV-0016
+        #trivy:ignore:KSV-0018
+        #trivy:ignore:KSV-0020
+        #trivy:ignore:KSV-0021
         - name: backend
           image: {{ include "doschei.imageRepository" (dict "root" . "image" .Values.backend.image "component" "backend") }}:{{ include "doschei.imageTag" (dict "root" . "image" .Values.backend.image) }}
           imagePullPolicy: {{ .Values.backend.image.pullPolicy }}
