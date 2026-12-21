@@ -39,7 +39,15 @@ spec:
         - name: frontend-tmp
           emptyDir: {}
       containers:
+        # Accepted (LOW): no default CPU/memory requests or limits, sized per deployment via
+        # frontend.resources; UID 101 is the nginx image's non-root user.
         #trivy:ignore:KSV-0125
+        #trivy:ignore:KSV-0011
+        #trivy:ignore:KSV-0015
+        #trivy:ignore:KSV-0016
+        #trivy:ignore:KSV-0018
+        #trivy:ignore:KSV-0020
+        #trivy:ignore:KSV-0021
         - name: frontend
           image: {{ include "doschei.imageRepository" (dict "root" . "image" .Values.frontend.image "component" "frontend") }}:{{ include "doschei.imageTag" (dict "root" . "image" .Values.frontend.image) }}
           imagePullPolicy: {{ .Values.frontend.image.pullPolicy }}

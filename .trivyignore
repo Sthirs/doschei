@@ -1,0 +1,7 @@
+# Trivy findings accepted for this repository. Each entry gives its reason.
+# Helm findings are suppressed inline in helm/doschei/templates/*-deployment.yaml,
+# next to the container they apply to.
+
+# DS-0026: no HEALTHCHECK in apps/*/Dockerfile. The images run on Kubernetes,
+# which ignores Docker HEALTHCHECK and uses the Deployment's probes instead.
+DS-0026

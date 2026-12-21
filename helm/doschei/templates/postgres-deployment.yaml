@@ -35,7 +35,15 @@ spec:
         seccompProfile:
           type: RuntimeDefault
       containers:
+        # Accepted (LOW): dev-only database (ADR-0007). No default CPU/memory requests or
+        # limits (set postgres.resources); UID 70 is the postgres image's own user.
         #trivy:ignore:KSV-0014
+        #trivy:ignore:KSV-0011
+        #trivy:ignore:KSV-0015
+        #trivy:ignore:KSV-0016
+        #trivy:ignore:KSV-0018
+        #trivy:ignore:KSV-0020
+        #trivy:ignore:KSV-0021
         - name: postgres
           image: {{ .Values.postgres.image.repository }}:{{ .Values.postgres.image.tag }}
           imagePullPolicy: {{ .Values.postgres.image.pullPolicy }}
