@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.12.4](https://github.com/Sthirs/doschei/compare/v1.12.3...v1.12.4) (2026-12-22)
+
+
+### Bug Fixes
+
+* **deps:** update node to 26.15.1-alpine ([#220](https://github.com/Sthirs/doschei/issues/220)) ([aef9fbe](https://github.com/Sthirs/doschei/commit/aef9fbeada30fdaa55b892169d59e04b5d866865))
+
 ## [1.12.3](https://github.com/Sthirs/doschei/compare/v1.12.2...v1.12.3) (2026-12-22)
 
 
