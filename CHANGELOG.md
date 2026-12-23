@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.12.5](https://github.com/Sthirs/doschei/compare/v1.12.4...v1.12.5) (2026-12-23)
+
+
+### Bug Fixes
+
+* **auth:** keep users signed in across deploys and temporary renewal failures ([#223](https://github.com/Sthirs/doschei/issues/223)) ([c8eddfc](https://github.com/Sthirs/doschei/commit/c8eddfc9f0b26e00879b8dbd8ba5f78eeff9ae54))
+* **auth:** recover from a lost session renewal response ([#224](https://github.com/Sthirs/doschei/issues/224)) ([14fb807](https://github.com/Sthirs/doschei/commit/14fb80751a2fd040fa54333a9410364ab09c9c22))
+
 ## [1.12.4](https://github.com/Sthirs/doschei/compare/v1.12.3...v1.12.4) (2026-12-22)
 
 
