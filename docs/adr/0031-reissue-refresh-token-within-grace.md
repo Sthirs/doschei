@@ -1,6 +1,6 @@
 # ADR-0031: Reissue a refresh token replayed within the grace window when its successor is unused
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-23
 - **Deciders:** Sthirs
 
