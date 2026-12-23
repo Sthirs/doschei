@@ -109,6 +109,19 @@ const findByRawToken = async (
   return refreshSecretsMatch(found.tokenHash, tokenHash) ? found : null;
 };
 
+/**
+ * True while the token that replaced `consumed` was never used or revoked, i.e.
+ * nothing shows that the response carrying it ever reached the browser.
+ */
+const isSuccessorUnused = async (
+  repository: Repository<RefreshToken>,
+  consumed: RefreshToken,
+): Promise<boolean> => {
+  if (!consumed.replacedById) return false;
+  const successor = await repository.findOneBy({ id: consumed.replacedById });
+  return Boolean(successor && !successor.rotatedAt && !successor.revokedAt);
+};
+
 /** Start a new refresh-token family for a freshly authenticated user. */
 export const issueRefreshToken = async (
   userId: string,
@@ -127,6 +140,11 @@ export const issueRefreshToken = async (
  * checks matters: an explicit revocation outranks a rotation, and expiry is
  * only considered for a token that has not been consumed — a rotated token
  * that has since expired is still a reuse signal, not an expiry.
+ *
+ * A token consumed moments ago is exchanged again while its successor is unused
+ * (ADR-0031): the response that carried the successor was probably lost, and
+ * denying the retry would sign the user out. The unused successor stays valid,
+ * because in a real two-tab race the browser may have stored that one instead.
  */
 export const rotateRefreshToken = async (
   raw: string,
@@ -145,17 +163,17 @@ export const rotateRefreshToken = async (
       const sinceRotationMs = now.getTime() - existing.rotatedAt.getTime();
       const graceMs = env.REFRESH_TOKEN_REUSE_GRACE_SECONDS * 1000;
 
-      // Benign multi-tab race (or a retried request whose response was lost):
-      // deny, but keep the family — the sibling tab holds the live successor.
-      // Note this branch still issues NO token, so a thief replaying inside
-      // the window gains nothing; only the revocation is suppressed.
-      if (sinceRotationMs <= graceMs) return { kind: 'race' };
+      if (sinceRotationMs > graceMs) {
+        await revokeFamily(repository, existing.familyId, 'reuse', now);
+        return { kind: 'reuse' };
+      }
 
-      await revokeFamily(repository, existing.familyId, 'reuse', now);
-      return { kind: 'reuse' };
-    }
-
-    if (existing.expiresAt.getTime() <= now.getTime()) {
+      // Benign multi-tab race: a sibling tab received the successor and has
+      // already used it. Deny, but keep the family.
+      if (!(await isSuccessorUnused(repository, existing))) {
+        return { kind: 'race' };
+      }
+    } else if (existing.expiresAt.getTime() <= now.getTime()) {
       return { kind: 'expired' };
     }
 
@@ -165,7 +183,9 @@ export const rotateRefreshToken = async (
       existing.familyId,
     );
 
-    existing.rotatedAt = now;
+    // Keep the first consumption time on a reissue, or every replay would
+    // extend the grace window.
+    existing.rotatedAt ??= now;
     existing.replacedById = successor.id;
     await repository.save(existing);
 

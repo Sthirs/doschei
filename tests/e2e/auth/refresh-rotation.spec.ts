@@ -192,6 +192,47 @@ test.describe('refresh token rotation', () => {
     expect(response.status()).toBe(401);
   });
 
+  test('a renewal whose response is lost recovers without signing in again', async ({
+    pageForUser,
+    baseURL,
+  }) => {
+    const user = await registerUserViaApi(`refresh-lost-${Date.now()}`);
+    const page = await pageForUser(user.email, user.password);
+    const cookieBefore = await refreshCookieValue(page.context());
+
+    await page.addInitScript((key) => {
+      if (sessionStorage.getItem('doschei.e2e.expired')) return;
+      sessionStorage.setItem('doschei.e2e.expired', '1');
+      localStorage.setItem(key, 'not-a-jwt');
+    }, TOKEN_KEY);
+
+    // The server consumes the token, then the connection drops. Node's fetch,
+    // not route.fetch(), so the rotated cookie cannot reach the browser context.
+    let renewals = 0;
+    await page.route(`**${REFRESH_URL}`, async (route) => {
+      renewals += 1;
+      if (renewals > 1) return route.continue();
+      const response = await fetch(`${baseURL}${REFRESH_URL}`, {
+        method: 'POST',
+        headers: { cookie: `${REFRESH_COOKIE}=${cookieBefore}` },
+      });
+      expect(response.status).toBe(200);
+      await route.abort('connectionreset');
+    });
+
+    const groupsLoaded = page.waitForResponse(
+      (response) =>
+        response.url().endsWith('/api/groups') && response.status() === 200,
+      { timeout: 15_000 },
+    );
+    await page.goto('/groups');
+    await groupsLoaded;
+
+    await expect(page).toHaveURL(/\/groups$/);
+    expect(renewals).toBeGreaterThan(1);
+    expect(await refreshCookieValue(page.context())).not.toBe(cookieBefore);
+  });
+
   test('a visitor with no session is sent to /login after exactly one attempt', async ({ browser }) => {
     const context = await browser.newContext();
 

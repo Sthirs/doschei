@@ -1,5 +1,5 @@
 /**
- * The refresh-token rotation state machine (ADR-0023).
+ * The refresh-token rotation state machine (ADR-0023, ADR-0031).
  *
  * This is the security-critical part of the feature, so every branch of
  * `RotationOutcome` is pinned here, plus the two properties that make the
@@ -8,9 +8,9 @@
  *   1. A successor inherits the family and gets a FRESH expiry — that is what
  *      makes the 90-day window slide instead of counting down from the first
  *      login, and therefore what delivers "never sign in again".
- *   2. Reuse revokes the whole family, EXCEPT inside the grace window, which
- *      absorbs the benign multi-tab race. The grace branch must still issue no
- *      token — it suppresses the revocation, not the denial.
+ *   2. Reuse revokes the whole family, EXCEPT inside the grace window. There a
+ *      replay gets a new token only while its successor is unused (a lost
+ *      response); otherwise it is denied without revoking anything.
  *
  * `data-source` is mocked with an in-memory store that quacks like the narrow
  * TypeORM surface the service uses (mirrors the pattern in
@@ -74,6 +74,9 @@ vi.mock('../../src/db/data-source', () => {
     },
     create(data: Partial<Row>) {
       return { ...data } as Row;
+    },
+    async findOneBy({ id }: { id: string }) {
+      return rows.find((row) => row.id === id) ?? null;
     },
     async save(row: Row) {
       const withId: Row = { ...row, id: row.id ?? randomUUID() };
@@ -273,31 +276,86 @@ describe('rotateRefreshToken — denials', () => {
 });
 
 describe('rotateRefreshToken — reuse detection', () => {
-  it('treats an immediate replay as a race and KEEPS the family', async () => {
-    const { raw, row } = seed({ rotatedAt: new Date() });
-    const sibling = seed({ familyId: row.familyId });
+  const rotated = async (raw: string) => {
+    const outcome = await rotateRefreshToken(raw);
+    if (outcome.kind !== 'rotated') throw new Error(`got ${outcome.kind}`);
+    return outcome.raw;
+  };
 
-    expect(await rotateRefreshToken(raw)).toEqual({ kind: 'race' });
+  it('reissues in the same family when the successor was never used (lost response)', async () => {
+    const { raw, row } = seed();
+    const lost = await rotated(raw);
+
+    const retried = await rotated(raw);
+
+    expect(retried).not.toBe(lost);
+    expect(findRaw(retried)).toMatchObject({
+      familyId: row.familyId,
+      rotatedAt: null,
+      revokedAt: null,
+    });
+    expect(findRaw(raw)?.replacedById).toBe(findRaw(retried)?.id);
     expect(calls.updates).toHaveLength(0);
-    expect(sibling.row.revokedAt).toBeNull();
   });
 
-  it('still issues no token on the race branch', async () => {
-    const { raw } = seed({ rotatedAt: new Date() });
+  it('keeps BOTH successors usable: either may be the cookie the browser stored', async () => {
+    const { raw } = seed();
+    const first = await rotated(raw);
+    const second = await rotated(raw);
+
+    expect((await rotateRefreshToken(first)).kind).toBe('rotated');
+    expect((await rotateRefreshToken(second)).kind).toBe('rotated');
+  });
+
+  it('denies as a race, issuing nothing, once the successor has been used', async () => {
+    const { raw, row } = seed();
+    await rotated(await rotated(raw));
     const before = rows.length;
 
-    await rotateRefreshToken(raw);
-
+    expect(await rotateRefreshToken(raw)).toEqual({ kind: 'race' });
     expect(rows).toHaveLength(before);
+    expect(calls.updates).toHaveLength(0);
+    expect(rows.filter((r) => r.familyId === row.familyId && r.revokedAt)).toEqual([]);
   });
 
-  it('leaves the live successor usable after a race', async () => {
-    const { raw } = seed();
-    const first = await rotateRefreshToken(raw);
-    if (first.kind !== 'rotated') throw new Error('expected rotation');
+  it('denies as a race when the successor is unknown', async () => {
+    const { raw } = seed({ rotatedAt: new Date(), replacedById: null });
 
     expect(await rotateRefreshToken(raw)).toEqual({ kind: 'race' });
-    expect((await rotateRefreshToken(first.raw)).kind).toBe('rotated');
+  });
+
+  it('never reissues from a revoked family', async () => {
+    const { raw } = seed();
+    await rotated(raw);
+    await revokeFamilyByRawToken(raw);
+
+    expect(await rotateRefreshToken(raw)).toEqual({ kind: 'revoked' });
+  });
+
+  it('does not extend the grace window on a reissue', async () => {
+    const rotatedAt = new Date(Date.now() - (GRACE_SECONDS - 5) * 1000);
+    const successor = seed();
+    const { raw } = seed({
+      familyId: successor.row.familyId,
+      rotatedAt,
+      replacedById: successor.row.id,
+    });
+
+    await rotated(raw);
+
+    expect(findRaw(raw)?.rotatedAt).toEqual(rotatedAt);
+  });
+
+  it('revokes after the window even if the successor was never used', async () => {
+    const successor = seed();
+    const { raw } = seed({
+      familyId: successor.row.familyId,
+      rotatedAt: new Date(Date.now() - (GRACE_SECONDS + 1) * 1000),
+      replacedById: successor.row.id,
+    });
+
+    expect(await rotateRefreshToken(raw)).toEqual({ kind: 'reuse' });
+    expect(successor.row.revokedReason).toBe('reuse');
   });
 
   it('treats a replay outside the grace window as theft and revokes the family', async () => {

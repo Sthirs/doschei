@@ -149,28 +149,40 @@ describe('denials', () => {
 });
 
 describe('reuse detection', () => {
-  it('an immediate replay is a race: 401 refresh_race, cookie left alone', async () => {
+  it('a retry after a lost response gets a new working session (ADR-0031)', async () => {
+    const { raw } = await freshSession('refresh-lost');
+    const lost = await refreshWith(raw);
+    expect(lost.status).toBe(200);
+
+    const retry = await refreshWith(raw);
+
+    expect(retry.status).toBe(200);
+    expect(retry.body.token).toBeTruthy();
+    const reissued = cookieValue(
+      readSetCookie(retry.headers, REFRESH_COOKIE_NAME) as string,
+    );
+    expect((await refreshWith(reissued)).status).toBe(200);
+  });
+
+  it('a replay after the successor was used is a race: 401, cookie left alone', async () => {
     const { raw } = await freshSession('refresh-race');
     const first = await refreshWith(raw);
-    expect(first.status).toBe(200);
+    const successor = cookieValue(
+      readSetCookie(first.headers, REFRESH_COOKIE_NAME) as string,
+    );
+    const second = await refreshWith(successor);
+    expect(second.status).toBe(200);
 
     const replay = await refreshWith(raw);
 
     expect(replay.status).toBe(401);
     expect(replay.body.code).toBe('refresh_race');
-    // The sibling "tab" holds the live successor, so its cookie must survive.
+    // The sibling "tab" holds the live token, so its cookie must survive.
     expect(readSetCookie(replay.headers, REFRESH_COOKIE_NAME)).toBeUndefined();
-  });
-
-  it('the successor still works after a race', async () => {
-    const { raw } = await freshSession('refresh-race-survivor');
-    const first = await refreshWith(raw);
-    const successor = cookieValue(
-      readSetCookie(first.headers, REFRESH_COOKIE_NAME) as string,
+    const live = cookieValue(
+      readSetCookie(second.headers, REFRESH_COOKIE_NAME) as string,
     );
-
-    expect((await refreshWith(raw)).body.code).toBe('refresh_race');
-    expect((await refreshWith(successor)).status).toBe(200);
+    expect((await refreshWith(live)).status).toBe(200);
   });
 
   it(
