@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia';
 import axios from 'axios';
 
-import { api } from '@/lib/api';
+import { api, isRenewalUnavailable } from '@/lib/api';
 import {
   clearAccessToken,
   getAccessToken,
@@ -64,9 +64,12 @@ export const useAuthStore = defineStore('auth', {
         if (axios.isAxiosError(err)) {
           const status = err.response?.status;
           // A 401 here has already been through the renew-and-retry
-          // interceptor, so reaching this branch means the refresh cookie is
-          // gone too. Network errors and 5xx deliberately keep the session.
-          if (status === 401 || status === 403) {
+          // interceptor. If renewal was merely unavailable the refresh cookie may
+          // still be good, so the session is kept, as for network errors and 5xx.
+          if (
+            (status === 401 || status === 403) &&
+            !isRenewalUnavailable(err)
+          ) {
             this.clearSession();
           }
         }

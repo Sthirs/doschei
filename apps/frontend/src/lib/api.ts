@@ -13,10 +13,22 @@ export const api = axios.create({
   withCredentials: true,
 });
 
-/** Marker so a retried request can never be retried a second time. */
 type RetryableConfig = InternalAxiosRequestConfig & {
+  /** Set so a retried request can never be retried a second time. */
   doscheiRetried?: boolean;
+  /** Set when the 401 could not be resolved because renewal was unavailable. */
+  doscheiRenewalUnavailable?: boolean;
 };
+
+/**
+ * True for a 401 whose renewal failed only temporarily (offline, 429, 5xx, a
+ * lost rotation race). Such a 401 says nothing about whether the session is
+ * still valid, so it must never sign the user out (ADR-0023).
+ */
+export const isRenewalUnavailable = (error: unknown): boolean =>
+  axios.isAxiosError(error) &&
+  (error.config as RetryableConfig | undefined)?.doscheiRenewalUnavailable ===
+    true;
 
 /**
  * Endpoints where a 401 is a legitimate answer rather than an expired token.
@@ -65,8 +77,9 @@ api.interceptors.response.use(undefined, async (error: unknown) => {
     throw error;
   }
 
-  const token = await refreshAccessToken();
-  if (!token) throw error;
+  const result = await refreshAccessToken();
+  if (result.kind === 'unavailable') config.doscheiRenewalUnavailable = true;
+  if (result.kind !== 'renewed') throw error;
 
   // The retry goes back through `api.request`, so the request interceptor above
   // re-signs it from storage — which is why `refreshAccessToken` persists the

@@ -58,6 +58,7 @@ describe('checkForNewBuild (orchestrator)', () => {
     clearReloadGuard: vi.fn(),
     purgeCachesAndWorkers: vi.fn().mockResolvedValue(undefined),
     reload: vi.fn(),
+    runReloadSafely: vi.fn((run: () => Promise<void>) => run()),
     ...overrides,
   });
 
@@ -116,6 +117,31 @@ describe('checkForNewBuild (orchestrator)', () => {
     expect(ports.armReloadGuard).toHaveBeenCalledTimes(1);
     expect(ports.reload).toHaveBeenCalledTimes(1);
     expect(ports.clearReloadGuard).not.toHaveBeenCalled();
+  });
+
+  it('mismatch → nothing is purged or reloaded until runReloadSafely allows it', async () => {
+    let allow!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      allow = resolve;
+    });
+    const ports = makePorts({
+      fetchRemoteBuildId: vi.fn().mockResolvedValue('new-build'),
+      getStoredBuildId: vi.fn().mockReturnValue('old-build'),
+      runReloadSafely: vi.fn(async (run: () => Promise<void>) => {
+        await gate;
+        await run();
+      }),
+    });
+
+    const check = checkForNewBuild(ports);
+    await vi.waitFor(() => expect(ports.runReloadSafely).toHaveBeenCalled());
+    expect(ports.purgeCachesAndWorkers).not.toHaveBeenCalled();
+    expect(ports.storeBuildId).not.toHaveBeenCalled();
+    expect(ports.reload).not.toHaveBeenCalled();
+
+    allow();
+    expect(await check).toBe('purge-and-reload');
+    expect(ports.reload).toHaveBeenCalledTimes(1);
   });
 
   it('mismatch, guard armed → skip-healed: stores new id, no purge/reload', async () => {

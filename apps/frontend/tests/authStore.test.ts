@@ -12,6 +12,8 @@ vi.mock('@/lib/api', () => ({
     get: (...args: unknown[]) => mockApiGet(...args),
     post: (...args: unknown[]) => mockApiPost(...args),
   },
+  // The real classification is covered end to end by sessionPreservation.test.ts.
+  isRenewalUnavailable: () => false,
 }));
 
 // ADR-0023 cold-boot restore. Stubbed here so the store's delegation is

@@ -85,6 +85,93 @@ test.describe('refresh token rotation', () => {
     expect(token).not.toBe('not-a-jwt');
   });
 
+  test('a deploy reload during a slow renewal keeps the user signed in', async ({
+    pageForUser,
+    baseURL,
+  }) => {
+    const user = await registerUserViaApi(`refresh-deploy-${Date.now()}`);
+    const page = await pageForUser(user.email, user.password);
+    const cookieBefore = await refreshCookieValue(page.context());
+
+    // An access token that expired since the last visit. Once per tab, so the
+    // renewed one survives the reload.
+    await page.addInitScript((key) => {
+      if (sessionStorage.getItem('doschei.e2e.expired')) return;
+      sessionStorage.setItem('doschei.e2e.expired', '1');
+      localStorage.setItem(key, 'not-a-jwt');
+    }, TOKEN_KEY);
+
+    let renewalReachedServer!: () => void;
+    const renewalStarted = new Promise<void>((resolve) => {
+      renewalReachedServer = resolve;
+    });
+
+    // The first renewal is consumed by the server, but its response is slow to
+    // reach the browser. Sent with Node's fetch rather than route.fetch(), which
+    // would store the rotated cookie in the browser context by itself and hide
+    // the bug. The delay exceeds devMode's 1s reuse grace, so an aborted renewal
+    // is a sign-out here just as it is in production.
+    let renewals = 0;
+    await page.route(`**${REFRESH_URL}`, async (route) => {
+      renewals += 1;
+      if (renewals > 1) return route.continue();
+
+      const response = await fetch(`${baseURL}${REFRESH_URL}`, {
+        method: 'POST',
+        headers: { cookie: `${REFRESH_COOKIE}=${cookieBefore}` },
+      });
+      expect(response.status).toBe(200);
+      const body = await response.text();
+      renewalReachedServer();
+      await new Promise((resolve) => setTimeout(resolve, 2_500));
+
+      await route
+        .fulfill({
+          status: 200,
+          contentType: 'application/json',
+          headers: { 'set-cookie': response.headers.getSetCookie().join('\n') },
+          body,
+        })
+        .catch(() => undefined); // The page reloaded and dropped the request.
+    });
+
+    // The version probe reports a new build while that renewal is in flight.
+    await page.route('**/app-version.json', async (route) => {
+      await renewalStarted;
+      await route.fulfill({
+        json: { version: '9.9.9-test', buildId: 'e2e-new-build' },
+      });
+    });
+
+    let documentLoads = 0;
+    page.on('request', (request) => {
+      if (request.isNavigationRequest()) documentLoads += 1;
+    });
+    // Set once the RELOADED page has loaded data with a working token. Waiting
+    // on the URL alone could pass before its auth check had even run.
+    let groupsLoadedAfterReload = false;
+    page.on('response', (response) => {
+      if (
+        documentLoads === 2 &&
+        response.url().endsWith('/api/groups') &&
+        response.status() === 200
+      ) {
+        groupsLoadedAfterReload = true;
+      }
+    });
+
+    await page.goto('/groups');
+    await expect.poll(() => documentLoads, { timeout: 20_000 }).toBe(2);
+    await expect.poll(() => groupsLoadedAfterReload).toBe(true);
+
+    await expect(page).toHaveURL(/\/groups$/);
+    await expect(page.getByRole('heading', { name: 'Do Schèi' })).toBeVisible();
+    expect(await refreshCookieValue(page.context())).not.toBe(cookieBefore);
+
+    // The session is really alive, not just a stale screen.
+    expect((await page.request.post(REFRESH_URL)).status()).toBe(200);
+  });
+
   test('signing out revokes the refresh token server-side', async ({ pageForUser }) => {
     const user = await registerUserViaApi(`refresh-logout-${Date.now()}@doschei.local`);
     const page = await pageForUser(user.email, user.password);
