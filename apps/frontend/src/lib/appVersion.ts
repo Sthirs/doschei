@@ -32,7 +32,7 @@ export interface AppVersionPorts {
   clearReloadGuard(): void;
   purgeCachesAndWorkers(): Promise<void>;
   reload(): void;
-  /** Runs the purge-and-reload while no session renewal is in flight. */
+  /** Runs the reload while no session renewal is in flight. */
   runReloadSafely(run: () => Promise<void>): Promise<void>;
 }
 
@@ -61,10 +61,12 @@ export async function checkForNewBuild(
       return 'skip-healed';
     }
 
-    // First mismatch → purge, store, arm guard, reload. Never across a session
-    // renewal: aborting one signs the user out (ADR-0020 forbids that).
+    // First mismatch → purge, store, arm guard, reload. Never reload across a
+    // session renewal: aborting one signs the user out (ADR-0020 forbids that).
+    // The purge stays outside, because runReloadSafely blocks renewals and a
+    // stuck purge must not.
+    await ports.purgeCachesAndWorkers();
     await ports.runReloadSafely(async () => {
-      await ports.purgeCachesAndWorkers();
       ports.storeBuildId(remote);
       ports.armReloadGuard();
       ports.reload();

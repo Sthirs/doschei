@@ -9,7 +9,7 @@ import axios, { AxiosError, type AxiosAdapter, type InternalAxiosRequestConfig }
 import { createPinia, setActivePinia } from 'pinia';
 
 import { api } from '@/lib/api';
-import { resetSessionRefreshState } from '@/lib/sessionRefresh';
+import { onAccessTokenChange, resetSessionRefreshState } from '@/lib/sessionRefresh';
 import { useAuthStore } from '@/stores/auth';
 
 const TOKEN_KEY = 'doschei.auth.token';
@@ -53,6 +53,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  onAccessTokenChange(() => undefined);
   api.defaults.adapter = originalAdapter;
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -86,6 +87,36 @@ describe('fetchCurrentUser with an expired access token', () => {
 
     expect(store.isAuthenticated).toBe(false);
     expect(memStore[TOKEN_KEY]).toBeUndefined();
+  });
+
+  it('recovers the missing profile once a later request renews the session', async () => {
+    const user = { id: 'u1', email: 'u@doschei.local', displayName: 'Demo', language: 'en', imageUrl: null };
+    const store = useAuthStore();
+    onAccessTokenChange((token, renewedUser) => store.adoptRenewedSession(token, renewedUser));
+    postSpy.mockRejectedValueOnce(httpError(503));
+    await store.fetchCurrentUser();
+    expect(store.user).toBeNull();
+
+    postSpy.mockResolvedValueOnce({ data: { token: 'rotated', user } });
+    api.defaults.adapter = async (config) => {
+      if (config.headers.Authorization !== 'Bearer rotated') throw httpError(401, {}, config);
+      return { data: [], status: 200, statusText: '', headers: {}, config };
+    };
+    await api.get('/groups/g1');
+
+    expect(store.token).toBe('rotated');
+    expect(store.user).toEqual(user);
+  });
+
+  it('a renewal does not overwrite a profile that is already loaded', () => {
+    const store = useAuthStore();
+    const loaded = { id: 'u1', email: 'u@doschei.local', displayName: 'New name', language: 'en' as const, imageUrl: null };
+    store.user = loaded;
+
+    store.adoptRenewedSession('rotated', { ...loaded, displayName: 'Old name' });
+
+    expect(store.user.displayName).toBe('New name');
+    expect(store.token).toBe('rotated');
   });
 
   it('ends the session when even a freshly renewed token is refused', async () => {

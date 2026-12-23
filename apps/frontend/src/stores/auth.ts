@@ -77,13 +77,24 @@ export const useAuthStore = defineStore('auth', {
       }
     },
     /**
-     * Adopt a freshly minted access token. Kept as an action rather than a
-     * direct assignment so `lib/sessionRefresh` can push rotated tokens into
-     * the store without importing it (see main.ts).
+     * Adopt a freshly minted access token, in the store and in storage.
      */
     setToken(token: string) {
       this.token = token;
       setAccessToken(token);
+    },
+    /**
+     * Adopt a silently renewed session. The profile is filled in when it is
+     * missing: a boot whose first renewal was unavailable keeps the token but
+     * never loaded a user, and views would otherwise render without one. A
+     * loaded profile is left alone, so a renewal cannot undo a newer edit.
+     */
+    adoptRenewedSession(token: string, user: AuthUser | null) {
+      this.setToken(token);
+      if (user && !this.user) {
+        this.user = user;
+        applyUserLanguage(user);
+      }
     },
     /**
      * User-initiated sign-out: revokes the refresh-token family server-side

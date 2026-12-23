@@ -119,7 +119,7 @@ describe('checkForNewBuild (orchestrator)', () => {
     expect(ports.clearReloadGuard).not.toHaveBeenCalled();
   });
 
-  it('mismatch → nothing is purged or reloaded until runReloadSafely allows it', async () => {
+  it('mismatch → purges first, then reloads only once runReloadSafely allows it', async () => {
     let allow!: () => void;
     const gate = new Promise<void>((resolve) => {
       allow = resolve;
@@ -135,13 +135,25 @@ describe('checkForNewBuild (orchestrator)', () => {
 
     const check = checkForNewBuild(ports);
     await vi.waitFor(() => expect(ports.runReloadSafely).toHaveBeenCalled());
-    expect(ports.purgeCachesAndWorkers).not.toHaveBeenCalled();
+    expect(ports.purgeCachesAndWorkers).toHaveBeenCalledTimes(1);
     expect(ports.storeBuildId).not.toHaveBeenCalled();
     expect(ports.reload).not.toHaveBeenCalled();
 
     allow();
     expect(await check).toBe('purge-and-reload');
     expect(ports.reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('a purge that never settles does not take the renewal lock', async () => {
+    const ports = makePorts({
+      getStoredBuildId: vi.fn().mockReturnValue('old-build'),
+      purgeCachesAndWorkers: vi.fn(() => new Promise<void>(() => undefined)),
+    });
+
+    void checkForNewBuild(ports);
+    await vi.waitFor(() => expect(ports.purgeCachesAndWorkers).toHaveBeenCalled());
+
+    expect(ports.runReloadSafely).not.toHaveBeenCalled();
   });
 
   it('mismatch, guard armed → skip-healed: stores new id, no purge/reload', async () => {

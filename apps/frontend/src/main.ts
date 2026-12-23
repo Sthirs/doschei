@@ -32,8 +32,8 @@ app.mount('#app');
 // ADR-0023: `lib/sessionRefresh` cannot import the store (that would close a
 // cycle through `lib/api`), so the wiring is registered here, after Pinia is
 // installed.
-onAccessTokenChange((token) => {
-  useAuthStore().setToken(token);
+onAccessTokenChange((token, user) => {
+  useAuthStore().adoptRenewedSession(token, user);
 });
 
 onSessionExpired(() => {

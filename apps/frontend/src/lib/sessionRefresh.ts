@@ -42,14 +42,14 @@ export type RefreshResult =
   | { kind: 'denied' }
   | { kind: 'unavailable' };
 
-type TokenListener = (token: string) => void;
+type RenewalListener = (token: string, user: AuthUser | null) => void;
 type ExpiredListener = () => void;
 
-let accessTokenListener: TokenListener | null = null;
+let accessTokenListener: RenewalListener | null = null;
 let sessionExpiredListener: ExpiredListener | null = null;
 
-/** Called with the new access token after every successful renewal. */
-export const onAccessTokenChange = (listener: TokenListener): void => {
+/** Called with the new access token and its user after every renewal. */
+export const onAccessTokenChange = (listener: RenewalListener): void => {
   accessTokenListener = listener;
 };
 
@@ -185,7 +185,7 @@ const attemptRefresh = async (
       const session = await postRefresh();
       if (!session?.token) return { kind: 'unavailable' };
       setAccessToken(session.token);
-      accessTokenListener?.(session.token);
+      accessTokenListener?.(session.token, session.user ?? null);
       return { kind: 'renewed', token: session.token, user: session.user };
     } catch (error: unknown) {
       const status = axios.isAxiosError(error)
