@@ -25,8 +25,8 @@ import { User } from './User';
  * slide forward on every use instead of counting down from first login.
  *
  * Presenting a row that is already rotated or revoked is a reuse signal: the
- * whole family is revoked, except within the grace window that absorbs the
- * benign multi-tab race (see refreshTokenRotation.ts).
+ * whole family is revoked, except within the grace window that absorbs lost
+ * responses and benign multi-tab races (ADR-0031, refreshTokenRotation.ts).
  */
 @Entity({ name: 'refresh_tokens' })
 @Index(['tokenHash'], { unique: true })
@@ -72,7 +72,8 @@ export class RefreshToken {
   rotatedAt!: Date | null;
 
   /**
-   * Audit chain pointer, deliberately a plain column rather than a
+   * The most recent successor, read when a consumed token is replayed within
+   * the grace window (ADR-0031). Deliberately a plain column rather than a
    * self-referencing @ManyToOne: a self-FK would add a cycle under TypeORM
    * `synchronize` (ADR-0004) and buys nothing, since nothing traverses the
    * chain as a relation.

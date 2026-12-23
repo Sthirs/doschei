@@ -174,9 +174,12 @@ once per window never has to sign in again.
 | `REFRESH_TOKEN_TTL_SECONDS`         | `7776000` | Sliding refresh window (90 days); every rotation extends it   |
 | `REFRESH_TOKEN_REUSE_GRACE_SECONDS` | `30`      | Grace window for a replayed just-rotated token (see below)    |
 
-Inside the grace window a replay is treated as a benign multi-tab race — 401,
-family kept. Outside it, the replay is treated as theft: 401, and the whole
-token family is revoked.
+Inside the grace window, a replay whose successor has not been used yet gets a
+new token, because the response carrying that successor was probably lost
+([ADR-0031](adr/0031-reissue-refresh-token-within-grace.md)). If the successor
+was already used, the replay is a benign multi-tab race: 401, family kept.
+Outside the window it is treated as theft: 401, and the whole token family is
+revoked.
 
 Notes:
 
