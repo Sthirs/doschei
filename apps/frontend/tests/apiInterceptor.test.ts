@@ -19,10 +19,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { AxiosError, type AxiosAdapter, type InternalAxiosRequestConfig } from 'axios';
 
-import { api } from '@/lib/api';
+import { api, isRenewalUnavailable } from '@/lib/api';
 import * as sessionRefresh from '@/lib/sessionRefresh';
 
 const TOKEN_KEY = 'doschei.auth.token';
+
+const renewed = (token: string) => ({ kind: 'renewed', token, user: null });
 
 type Reply = { status: number; data?: unknown };
 
@@ -89,7 +91,7 @@ describe('401 on a protected endpoint', () => {
   it('refreshes once and retries with the NEW bearer token', async () => {
     refreshSpy.mockImplementation(async () => {
       memStore[TOKEN_KEY] = 'rotated-token';
-      return 'rotated-token';
+      return renewed('rotated-token');
     });
     replies = [{ status: 401 }, { status: 200, data: [{ id: 'g1' }] }];
 
@@ -107,7 +109,7 @@ describe('401 on a protected endpoint', () => {
     // the coupling that makes `refreshAccessToken` persist the rotated token
     // BEFORE it resolves: a refresh that only returned the token would leave
     // the retry sending the stale one.
-    refreshSpy.mockResolvedValue('returned-but-not-persisted');
+    refreshSpy.mockResolvedValue(renewed('returned-but-not-persisted'));
     replies = [{ status: 401 }, { status: 200 }];
 
     await api.get('/groups');
@@ -116,18 +118,25 @@ describe('401 on a protected endpoint', () => {
     expect(sent[1]?.auth).toBe('Bearer expired-token');
   });
 
-  it('propagates the error without retrying when the refresh fails', async () => {
-    refreshSpy.mockResolvedValue(null);
-    replies = [{ status: 401 }];
+  it.each([
+    ['denied', false],
+    ['unavailable', true],
+  ])(
+    'propagates the 401 without retrying when renewal is %s',
+    async (kind, unavailable) => {
+      refreshSpy.mockResolvedValue({ kind });
+      replies = [{ status: 401 }];
 
-    await expect(api.get('/groups')).rejects.toMatchObject({
-      response: { status: 401 },
-    });
-    expect(sent).toHaveLength(1);
-  });
+      const error: unknown = await api.get('/groups').catch((e: unknown) => e);
+
+      expect(error).toMatchObject({ response: { status: 401 } });
+      expect(isRenewalUnavailable(error)).toBe(unavailable);
+      expect(sent).toHaveLength(1);
+    },
+  );
 
   it('retries exactly once — a second 401 does NOT trigger a second refresh', async () => {
-    refreshSpy.mockResolvedValue('rotated-token');
+    refreshSpy.mockResolvedValue(renewed('rotated-token'));
     replies = [{ status: 401 }, { status: 401 }, { status: 401 }];
 
     await expect(api.get('/groups')).rejects.toMatchObject({
@@ -146,7 +155,7 @@ describe('paths that must never trigger a refresh', () => {
     ['/auth/session/logout', '/auth/session/logout'],
     ['/auth/session/refresh', '/auth/session/refresh'],
   ])('a 401 from %s does not refresh', async (_label, url) => {
-    refreshSpy.mockResolvedValue('rotated-token');
+    refreshSpy.mockResolvedValue(renewed('rotated-token'));
     replies = [{ status: 401 }];
 
     await expect(api.post(url, {})).rejects.toMatchObject({
@@ -165,7 +174,7 @@ describe('statuses that are not an expired token', () => {
     ['429 rate limited', 429],
     ['500 server error', 500],
   ])('%s propagates untouched', async (_label, status) => {
-    refreshSpy.mockResolvedValue('rotated-token');
+    refreshSpy.mockResolvedValue(renewed('rotated-token'));
     replies = [{ status }];
 
     await expect(api.get('/groups')).rejects.toMatchObject({

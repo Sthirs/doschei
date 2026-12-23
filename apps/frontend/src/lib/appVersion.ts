@@ -1,3 +1,5 @@
+import { runReloadBetweenRefreshes } from '@/lib/sessionRefresh';
+
 export const STORED_BUILD_KEY = 'doschei.app.buildId';
 export const RELOAD_GUARD_KEY = 'doschei.app.reloadGuard';
 export const MIN_CHECK_INTERVAL_MS = 30_000;
@@ -30,6 +32,8 @@ export interface AppVersionPorts {
   clearReloadGuard(): void;
   purgeCachesAndWorkers(): Promise<void>;
   reload(): void;
+  /** Runs the reload while no session renewal is in flight. */
+  runReloadSafely(run: () => Promise<void>): Promise<void>;
 }
 
 /**
@@ -57,11 +61,16 @@ export async function checkForNewBuild(
       return 'skip-healed';
     }
 
-    // First mismatch → purge, store, arm guard, reload
+    // First mismatch → purge, store, arm guard, reload. Never reload across a
+    // session renewal: aborting one signs the user out (ADR-0020 forbids that).
+    // The purge stays outside, because runReloadSafely blocks renewals and a
+    // stuck purge must not.
     await ports.purgeCachesAndWorkers();
-    ports.storeBuildId(remote);
-    ports.armReloadGuard();
-    ports.reload();
+    await ports.runReloadSafely(async () => {
+      ports.storeBuildId(remote);
+      ports.armReloadGuard();
+      ports.reload();
+    });
     return 'purge-and-reload';
   } catch {
     // Any failure (network, storage, caches, SW) → silent no-op
@@ -194,5 +203,7 @@ export function createBrowserPorts(): AppVersionPorts {
         // location.reload unavailable
       }
     },
+
+    runReloadSafely: runReloadBetweenRefreshes,
   };
 }

@@ -21,7 +21,10 @@ import {
   onAccessTokenChange,
   onSessionExpired,
   refreshAccessToken,
+  RELOAD_HOLD_MS,
+  RELOAD_MAX_WAIT_MS,
   resetSessionRefreshState,
+  runReloadBetweenRefreshes,
   suppressSessionRestore,
   tryRestoreSession,
 } from '@/lib/sessionRefresh';
@@ -88,7 +91,11 @@ describe('refreshAccessToken — success', () => {
     onAccessTokenChange((token) => seen.push(token));
     postSpy.mockResolvedValue({ data: { token: 'rotated', user } });
 
-    expect(await refreshAccessToken()).toBe('rotated');
+    expect(await refreshAccessToken()).toEqual({
+      kind: 'renewed',
+      token: 'rotated',
+      user,
+    });
     expect(memStore[TOKEN_KEY]).toBe('rotated');
     expect(seen).toEqual(['rotated']);
   });
@@ -115,7 +122,9 @@ describe('refreshAccessToken — success', () => {
     ]);
 
     expect(postSpy).toHaveBeenCalledTimes(1);
-    expect(results).toEqual(Array(5).fill('rotated'));
+    expect(results).toEqual(
+      Array(5).fill({ kind: 'renewed', token: 'rotated', user }),
+    );
   });
 
   it('allows a later, separate refresh once the first has settled', async () => {
@@ -135,7 +144,7 @@ describe('refreshAccessToken — failure classification', () => {
     onSessionExpired(expired);
     postSpy.mockRejectedValue(makeAxiosError(401));
 
-    expect(await refreshAccessToken()).toBeNull();
+    expect(await refreshAccessToken()).toEqual({ kind: 'denied' });
     expect(memStore[TOKEN_KEY]).toBeUndefined();
     expect(expired).toHaveBeenCalledTimes(1);
   });
@@ -146,7 +155,7 @@ describe('refreshAccessToken — failure classification', () => {
     onSessionExpired(expired);
     postSpy.mockRejectedValue(makeAxiosError(403));
 
-    expect(await refreshAccessToken()).toBeNull();
+    expect(await refreshAccessToken()).toEqual({ kind: 'denied' });
     expect(expired).toHaveBeenCalledTimes(1);
   });
 
@@ -160,7 +169,7 @@ describe('refreshAccessToken — failure classification', () => {
     onSessionExpired(expired);
     postSpy.mockRejectedValue(makeAxiosError(status));
 
-    expect(await refreshAccessToken()).toBeNull();
+    expect(await refreshAccessToken()).toEqual({ kind: 'unavailable' });
     expect(memStore[TOKEN_KEY]).toBe('still-good');
     expect(expired).not.toHaveBeenCalled();
   });
@@ -171,7 +180,7 @@ describe('refreshAccessToken — failure classification', () => {
     onSessionExpired(expired);
     postSpy.mockRejectedValue(makeAxiosError(undefined));
 
-    expect(await refreshAccessToken()).toBeNull();
+    expect(await refreshAccessToken()).toEqual({ kind: 'unavailable' });
     expect(memStore[TOKEN_KEY]).toBe('still-good');
     expect(expired).not.toHaveBeenCalled();
   });
@@ -179,7 +188,7 @@ describe('refreshAccessToken — failure classification', () => {
   it('a response without a token is a failure, not a silent success', async () => {
     postSpy.mockResolvedValue({ data: { user } });
 
-    expect(await refreshAccessToken()).toBeNull();
+    expect(await refreshAccessToken()).toEqual({ kind: 'unavailable' });
     expect(memStore[TOKEN_KEY]).toBeUndefined();
   });
 });
@@ -209,7 +218,11 @@ describe('refreshAccessToken — cross-tab lock', () => {
     });
     vi.stubGlobal('navigator', { locks: { request } });
 
-    expect(await refreshAccessToken()).toBe('refreshed-by-other-tab');
+    expect(await refreshAccessToken()).toEqual({
+      kind: 'renewed',
+      token: 'refreshed-by-other-tab',
+      user: null,
+    });
     expect(postSpy).not.toHaveBeenCalled();
   });
 
@@ -217,7 +230,11 @@ describe('refreshAccessToken — cross-tab lock', () => {
     vi.stubGlobal('navigator', {});
     postSpy.mockResolvedValue({ data: { token: 'rotated', user } });
 
-    expect(await refreshAccessToken()).toBe('rotated');
+    expect(await refreshAccessToken()).toEqual({
+      kind: 'renewed',
+      token: 'rotated',
+      user,
+    });
   });
 });
 
@@ -270,7 +287,7 @@ describe('refresh_race — the multi-tab denial that is NOT an expiry', () => {
     onSessionExpired(expired);
     postSpy.mockRejectedValue(makeAxiosError(401, 'refresh_race'));
 
-    expect(await refreshAccessToken()).toBeNull();
+    expect(await refreshAccessToken()).toEqual({ kind: 'unavailable' });
     expect(memStore[TOKEN_KEY]).toBe('still-good');
     expect(expired).not.toHaveBeenCalled();
   });
@@ -281,7 +298,7 @@ describe('refresh_race — the multi-tab denial that is NOT an expiry', () => {
     onSessionExpired(expired);
     postSpy.mockRejectedValue(makeAxiosError(401, 'refresh_reuse'));
 
-    expect(await refreshAccessToken()).toBeNull();
+    expect(await refreshAccessToken()).toEqual({ kind: 'denied' });
     expect(memStore[TOKEN_KEY]).toBeUndefined();
     expect(expired).toHaveBeenCalledTimes(1);
   });
@@ -306,7 +323,7 @@ describe('speculative restore vs reactive refresh', () => {
     onSessionExpired(expired);
     postSpy.mockRejectedValue(makeAxiosError(401, 'expired_refresh_token'));
 
-    expect(await refreshAccessToken()).toBeNull();
+    expect(await refreshAccessToken()).toEqual({ kind: 'denied' });
     expect(expired).toHaveBeenCalledTimes(1);
   });
 });
@@ -317,5 +334,111 @@ describe('suppressSessionRestore', () => {
 
     expect(await tryRestoreSession()).toBeNull();
     expect(postSpy).not.toHaveBeenCalled();
+  });
+});
+
+/** Minimal exclusive Web Locks stand-in: callbacks run strictly one by one. */
+const makeLocks = () => {
+  let tail: Promise<unknown> = Promise.resolve();
+  return {
+    request: (_name: string, run: () => Promise<unknown>) => {
+      const result = tail.then(run);
+      tail = result.catch(() => undefined);
+      return result;
+    },
+  };
+};
+
+describe.each([
+  ['Web Locks', () => ({ locks: makeLocks() })],
+  ['the in-tab fallback', () => ({})],
+])('runReloadBetweenRefreshes with %s', (_label, makeNavigator) => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.stubGlobal('navigator', makeNavigator());
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const pendingPost = () => {
+    let resolve!: (value: unknown) => void;
+    postSpy.mockReturnValue(
+      new Promise((done) => {
+        resolve = done;
+      }),
+    );
+    return () => resolve({ data: { token: 'rotated', user } });
+  };
+
+  it('reloads immediately when nothing is being renewed', async () => {
+    const reload = vi.fn(async () => undefined);
+
+    await runReloadBetweenRefreshes(reload);
+
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits for a renewal in progress, whose token is stored first', async () => {
+    const finishPost = pendingPost();
+    const refresh = refreshAccessToken();
+    let tokenAtReload: string | undefined;
+    const reload = vi.fn(async () => {
+      tokenAtReload = memStore[TOKEN_KEY];
+    });
+
+    const done = runReloadBetweenRefreshes(reload);
+    await vi.advanceTimersByTimeAsync(RELOAD_MAX_WAIT_MS - 1);
+    expect(reload).not.toHaveBeenCalled();
+
+    finishPost();
+    await refresh;
+    await done;
+
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(tokenAtReload).toBe('rotated');
+  });
+
+  it('reloads anyway, once, when the renewal hangs past the cap', async () => {
+    const finishPost = pendingPost();
+    const refresh = refreshAccessToken();
+    const reload = vi.fn(async () => undefined);
+
+    const done = runReloadBetweenRefreshes(reload);
+    await vi.advanceTimersByTimeAsync(RELOAD_MAX_WAIT_MS);
+    await done;
+    expect(reload).toHaveBeenCalledTimes(1);
+
+    // The lock is granted late: it must not reload a second time.
+    finishPost();
+    await refresh;
+    await vi.advanceTimersByTimeAsync(RELOAD_HOLD_MS);
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('blocks a new renewal while the page is going away, then releases', async () => {
+    postSpy.mockResolvedValue({ data: { token: 'rotated', user } });
+
+    await runReloadBetweenRefreshes(async () => undefined);
+    const refresh = refreshAccessToken();
+    await vi.advanceTimersByTimeAsync(RELOAD_HOLD_MS - 1);
+    expect(postSpy).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(1);
+    await refresh;
+    expect(postSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('propagates a failure and releases the lock at once', async () => {
+    postSpy.mockResolvedValue({ data: { token: 'rotated', user } });
+
+    await expect(
+      runReloadBetweenRefreshes(async () => {
+        throw new Error('purge failed');
+      }),
+    ).rejects.toThrow('purge failed');
+
+    await refreshAccessToken();
+    expect(postSpy).toHaveBeenCalledTimes(1);
   });
 });
